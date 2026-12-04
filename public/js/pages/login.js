@@ -1,11 +1,11 @@
-import { $ } from '../ui.js';
+import { apiUrl } from '../api.js';
 
 export function login() {
   $('#view').innerHTML = `
     <div class="login-content">
       <h1>BoxView</h1>
       <a class="btn discover-action" href="#/discover">Discover</a>
-      <a class="btn login-action" href="/api/auth/google/start">Sign Up or Log In</a>
+      <a class="btn login-action" href="${apiUrl('api/auth/google/start')}">Sign Up or Log In</a>
       <p id="login-error" class="error" role="alert"></p>
     </div>`;
 
