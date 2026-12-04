@@ -224,7 +224,10 @@ function google_oauth_callback(): void
 }
 
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
-$path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
+$path = $_SERVER['PATH_INFO'] ?? null;
+if(!is_string($path) || $path === ''){
+    $path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
+}
 $path = is_string($path) ? $path : '/';
 $personID = current_person_id();
 
