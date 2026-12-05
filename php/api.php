@@ -208,6 +208,7 @@ function google_oauth_callback(): void
         $user = app_store_write(function (&$store) use ($claims) {
             return app_find_or_create_google_user($store, [
                 'email' => $claims['email'],
+                'googleID' => $claims['sub'],
                 'firstName' => $claims['given_name'] ?? '',
                 'lastName' => $claims['family_name'] ?? '',
                 'profilePictureURL' => $claims['picture'] ?? null,
