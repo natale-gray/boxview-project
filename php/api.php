@@ -40,6 +40,31 @@ function current_person_id(): ?int
     return isset($_SESSION['personID']) ? (int) $_SESSION['personID'] : null;
 }
 
+function google_redirect_uri(): string
+{
+    return getenv('GOOGLE_REDIRECT_URI') ?: 'http://localhost:3000/api/auth/google/callback';
+}
+
+function google_state_cookie_path(): string
+{
+    $path = parse_url(google_redirect_uri(), PHP_URL_PATH);
+    if (is_string($path) && str_ends_with($path, '/callback')) {
+        return substr($path, 0, -strlen('/callback'));
+    }
+    return '/api/auth/google';
+}
+
+function app_frontend_path(): string
+{
+    $path = parse_url(google_redirect_uri(), PHP_URL_PATH);
+    $scriptPath = '/php/api.php';
+    $position = is_string($path) ? strrpos($path, $scriptPath) : false;
+    if ($position !== false) {
+        return substr($path, 0, $position) . '/public/';
+    }
+    return '/';
+}
+
 function require_person_id(): int
 {
     $personID = current_person_id();
@@ -68,7 +93,7 @@ function destroy_app_session(): void
 
 function redirect_auth_failure(): void
 {
-    header('Location: /?authError=google#/home', true, 302);
+    header('Location: ' . app_frontend_path() . '?authError=google#/home', true, 302);
     exit;
 }
 
@@ -77,7 +102,7 @@ function set_oauth_state_cookie(string $state, int $expires): void
     $secure = !empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off';
     setcookie('boxview_oauth_state', $state, [
         'expires' => $expires,
-        'path' => '/api/auth/google',
+        'path' => google_state_cookie_path(),
         'secure' => $secure,
         'httponly' => true,
         'samesite' => 'Lax',
@@ -127,7 +152,7 @@ function google_json_request(string $url, ?array $form = null): array
 function google_oauth_start(): void
 {
     $clientID = getenv('GOOGLE_CLIENT_ID') ?: '';
-    $redirectURI = getenv('GOOGLE_REDIRECT_URI') ?: 'http://localhost:3000/api/auth/google/callback';
+    $redirectURI = google_redirect_uri();
     if ($clientID === '' || (getenv('GOOGLE_CLIENT_SECRET') ?: '') === '') {
         http_response_code(503);
         header('Content-Type: text/plain; charset=utf-8');
@@ -183,7 +208,7 @@ function google_oauth_callback(): void
             'code' => $_GET['code'],
             'client_id' => $clientID,
             'client_secret' => $clientSecret,
-            'redirect_uri' => getenv('GOOGLE_REDIRECT_URI') ?: 'http://localhost:3000/api/auth/google/callback',
+            'redirect_uri' => google_redirect_uri(),
             'grant_type' => 'authorization_code',
         ]);
         if (empty($tokens['id_token']) || !is_string($tokens['id_token'])) {
@@ -216,7 +241,7 @@ function google_oauth_callback(): void
         });
         session_regenerate_id(true);
         $_SESSION['personID'] = (int) $user['personID'];
-        header('Location: /#/discover', true, 302);
+        header('Location: ' . app_frontend_path() . '#/discover', true, 302);
         exit;
     } catch (Throwable $error) {
         error_log('Google OAuth callback failed: ' . $error->getMessage());
@@ -226,7 +251,7 @@ function google_oauth_callback(): void
 
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 $path = $_SERVER['PATH_INFO'] ?? null;
-if(!is_string($path) || $path === ''){
+if (!is_string($path) || $path === '') {
     $path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
 }
 $path = is_string($path) ? $path : '/';

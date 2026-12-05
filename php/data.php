@@ -153,8 +153,15 @@ function app_get_auth_user(array $store, int $personID): ?array
 function app_find_or_create_google_user(array &$store, array $profile): array
 {
     $email = strtolower(trim((string) $profile['email']));
-    foreach ($store['users'] as $user) {
+    $googleID = trim((string) ($profile['googleID'] ?? ''));
+    foreach ($store['users'] as $index => $user) {
+        if ($googleID !== '' && ($user['googleID'] ?? null) === $googleID) {
+            return app_get_auth_user($store, (int) $user['personID']);
+        }
         if (strtolower($user['email']) === $email) {
+            if ($googleID !== '' && empty($user['googleID'])) {
+                $store['users'][$index]['googleID'] = $googleID;
+            }
             return app_get_auth_user($store, (int) $user['personID']);
         }
     }
@@ -181,11 +188,16 @@ function app_find_or_create_google_user(array &$store, array $profile): array
         $username = substr($base, 0, max(1, 50 - strlen($tail))) . $tail;
     }
 
-    $personID = 0;
-    foreach ($store['users'] as $user) {
-        $personID = max($personID, (int) $user['personID']);
+    if (isset($store['next']['personID'])) {
+        $personID = (int) $store['next']['personID'];
+    } else {
+        $personID = 0;
+        foreach ($store['users'] as $user) {
+            $personID = max($personID, (int) $user['personID']);
+        }
+        $personID++;
     }
-    $personID++;
+    $store['next']['personID'] = $personID + 1;
     $firstName = trim((string) ($profile['firstName'] ?? ''));
     $lastName = trim((string) ($profile['lastName'] ?? ''));
     $picture = $profile['profilePictureURL'] ?? null;
@@ -194,6 +206,7 @@ function app_find_or_create_google_user(array &$store, array $profile): array
     }
     $store['users'][] = [
         'personID' => $personID,
+        'googleID' => $googleID !== '' ? $googleID : null,
         'username' => $username,
         'firstName' => substr($firstName !== '' ? $firstName : $username, 0, 150),
         'lastName' => substr($lastName, 0, 150),

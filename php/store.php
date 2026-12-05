@@ -16,11 +16,12 @@ function with_app_store(callable $callback, bool $write = false)
         throw new RuntimeException('Could not create the app data directory.');
     }
 
-    $file = fopen($path, 'c+');
+    $readOnly = !$write && is_file($path) && filesize($path) > 0;
+    $file = fopen($path, $readOnly ? 'r' : 'c+');
     if ($file === false) {
         throw new RuntimeException('Could not open the app data file.');
     }
-    if (!flock($file, LOCK_EX)) {
+    if (!flock($file, $readOnly ? LOCK_SH : LOCK_EX)) {
         fclose($file);
         throw new RuntimeException('Could not lock the app data file.');
     }
@@ -43,6 +44,9 @@ function with_app_store(callable $callback, bool $write = false)
         }
 
         $result = $callback($store);
+        if ($initialized && $readOnly) {
+            throw new RuntimeException('The app data file is empty and must be writable to initialize.');
+        }
         if ($write || $initialized) {
             $json = json_encode($store, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
             rewind($file);
@@ -72,10 +76,18 @@ function with_app_store(callable $callback, bool $write = false)
 
 function app_store_read(callable $callback)
 {
+    if (app_storage_driver() === 'mysql') {
+        return app_mysql_store_read($callback);
+    }
     return with_app_store($callback, false);
 }
 
 function app_store_write(callable $callback)
 {
+    if (app_storage_driver() === 'mysql') {
+        return app_mysql_store_write($callback);
+    }
     return with_app_store($callback, true);
 }
+
+require_once __DIR__ . '/mysql-store.php';
