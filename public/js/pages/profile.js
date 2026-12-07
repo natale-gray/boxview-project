@@ -13,6 +13,19 @@ const profileReview = r => `
     </div>
   </div>`;
 
+const searchResult = user => `
+  <div class="card user-card">
+    ${avatar(user)}
+    <div class="grow">
+      <a href="#/user/${user.personID}"><b>${esc(user.username)}</b></a>
+      <p class="bio">${esc(user.bio || '')}</p>
+    </div>
+    <button class="btn search-follow" data-id="${user.personID}"
+            data-following="${user.isFollowing}">
+      ${user.isFollowing ? 'Following ✓' : 'Follow'}
+    </button>
+  </div>`;
+
 export async function profile(id) {
   const u = await api('/users/' + id);
   const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -28,7 +41,17 @@ export async function profile(id) {
         <p>${esc(u.bio || '')}</p>
       </div>
       ${u.isMe
-        ? '<span><a class="btn" href="#/settings">Edit Profile</a> <button class="btn" id="logout">Log Out</button></span>'
+        ? `<div>
+            <a class="btn" href="#/settings">Edit Profile</a>
+            <button class="btn" id="logout">Log Out</button>
+            <form id="user-search-form" class="user-search-form" autocomplete="off">
+              <label for="user-search-query">Find people</label>
+              <input id="user-search-query" name="q" minlength="1" maxlength="50"
+                      placeholder="Search name" required>
+              <button class="btn" type="submit">Search</button>
+            </form>
+            <div id="user-search-results"></div>
+          </div>`
         : `<button class="btn" id="follow">${u.isFollowing ? 'Following ✓' : 'Follow'}</button>`}
     </div>
     <div class="tabs">
@@ -45,6 +68,56 @@ export async function profile(id) {
     await api('/auth/logout', { method: 'POST' });
     location.hash = '#/home';
   };
+  if (u.isMe) {
+    const form = $('#user-search-form');
+    const input = $('#user-search-query');
+    const results = $('#user-search-results');
+    let timer;
+    let requestNumber = 0;
+
+    const searchUsers = () => {
+      clearTimeout(timer);
+      const q = input.value.trim();
+      const currentRequest = ++requestNumber;
+
+      if (!q) {
+        results.innerHTML = '';
+        return;
+      }
+
+      timer = setTimeout(async () => {
+        try {
+          const users = await api(`/users/search?q=${encodeURIComponent(q)}`);
+          if (currentRequest !== requestNumber) return;
+
+          results.innerHTML = users.length
+            ? `<div class="grid cards">${users.map(searchResult).join('')}</div>`
+            : '<p class="meta">No users found.</p>';
+
+          results.querySelectorAll('.search-follow').forEach(button => {
+            button.onclick = async () => {
+              const following = button.dataset.following === 'true';
+              await api(`/users/${button.dataset.id}/follow`, {
+                method: following ? 'DELETE' : 'POST'
+              });
+              button.dataset.following = String(!following);
+              button.textContent = following ? 'Follow' : 'Following ✓';
+            };
+          });
+        } catch (error) {
+          if (currentRequest === requestNumber) {
+            results.innerHTML = `<p class="error">${esc(error.message)}</p>`;
+          }
+        }
+      }, 250);
+    };
+
+    input.addEventListener('input', searchUsers);
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      searchUsers();
+    });
+  }
 
   const show = async tab => {
     document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));

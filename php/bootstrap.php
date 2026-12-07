@@ -2,40 +2,49 @@
 
 function load_app_env(): void
 {
-    $path = dirname(__DIR__) . DIRECTORY_SEPARATOR . '.env';
-    if (!is_file($path)) {
-        return;
+    $paths = [dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . '.env'];
+    $host = parse_url('http://' . ($_SERVER['HTTP_HOST'] ?? ''), PHP_URL_HOST);
+    $isLocalDevelopment = PHP_SAPI === 'cli-server'
+        || in_array(strtolower((string) $host), ['localhost', '127.0.0.1', '::1', '[::1]'], true);
+    if ($isLocalDevelopment) {
+        $paths[] = dirname(__DIR__) . DIRECTORY_SEPARATOR . '.env';
     }
 
-    $lines = file($path, FILE_IGNORE_NEW_LINES);
-    if ($lines === false) {
-        throw new RuntimeException('Could not read the .env file.');
-    }
-
-    foreach ($lines as $line) {
-        $line = trim($line);
-        if ($line === '' || $line[0] === '#'
-            || !preg_match('/^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/', $line, $matches)) {
+    foreach ($paths as $path) {
+        if (!is_file($path)) {
             continue;
         }
 
-        $name = $matches[1];
-        if (getenv($name) !== false) {
-            continue;
+        $lines = file($path, FILE_IGNORE_NEW_LINES);
+        if ($lines === false) {
+            throw new RuntimeException('Could not read the .env file.');
         }
 
-        $value = trim($matches[2]);
-        if (strlen($value) >= 2
-            && (($value[0] === '"' && substr($value, -1) === '"')
-                || ($value[0] === "'" && substr($value, -1) === "'"))) {
-            $value = substr($value, 1, -1);
-        } else {
-            $value = preg_replace('/\s+#.*$/', '', $value);
-        }
+        foreach ($lines as $line) {
+            $line = trim($line);
+            if ($line === '' || $line[0] === '#'
+                || !preg_match('/^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/', $line, $matches)) {
+                continue;
+            }
 
-        putenv($name . '=' . $value);
-        $_ENV[$name] = $value;
-        $_SERVER[$name] = $value;
+            $name = $matches[1];
+            if (getenv($name) !== false) {
+                continue;
+            }
+
+            $value = trim($matches[2]);
+            if (strlen($value) >= 2
+                && (($value[0] === '"' && substr($value, -1) === '"')
+                    || ($value[0] === "'" && substr($value, -1) === "'"))) {
+                $value = substr($value, 1, -1);
+            } else {
+                $value = preg_replace('/\s+#.*$/', '', $value);
+            }
+
+            putenv($name . '=' . $value);
+            $_ENV[$name] = $value;
+            $_SERVER[$name] = $value;
+        }
     }
 }
 

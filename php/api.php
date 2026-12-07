@@ -91,9 +91,16 @@ function destroy_app_session(): void
     session_destroy();
 }
 
-function redirect_auth_failure(): void
+function redirect_auth_failure(string $stage = 'unknown', ?string $detail = null): void
 {
-    header('Location: ' . app_frontend_path() . '?authError=google#/home', true, 302);
+    $params = [
+        'authError' => 'google',
+        'authStage' => $stage,
+    ];
+    if ($detail !== null && preg_match('/^[a-z0-9_-]{1,64}$/iD', $detail)) {
+        $params['authDetail'] = $detail;
+    }
+    header('Location: ' . app_frontend_path() . '?' . http_build_query($params) . '#/home', true, 302);
     exit;
 }
 
@@ -109,37 +116,110 @@ function set_oauth_state_cookie(string $state, int $expires): void
     ]);
 }
 
+final class GoogleOAuthRequestException extends RuntimeException
+{
+    public int $httpStatus;
+    public string $googleError;
+
+    public function __construct(int $httpStatus, string $googleError)
+    {
+        parent::__construct('Google OAuth request failed with HTTP ' . $httpStatus . ' (' . $googleError . ').');
+        $this->httpStatus = $httpStatus;
+        $this->googleError = $googleError;
+    }
+}
+
 function google_json_request(string $url, ?array $form = null): array
 {
-    $handle = curl_init($url);
-    if ($handle === false) {
-        throw new RuntimeException('Could not initialize the Google OAuth request.');
-    }
+    $status = 0;
+    if (function_exists('curl_init')) {
+        $handle = curl_init($url);
+        if ($handle === false) {
+            throw new RuntimeException('Could not initialize the Google OAuth request.');
+        }
 
-    $options = [
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_CONNECTTIMEOUT => 5,
-        CURLOPT_TIMEOUT => 15,
-        CURLOPT_SSL_VERIFYPEER => true,
-        CURLOPT_SSL_VERIFYHOST => 2,
-        CURLOPT_HTTPHEADER => ['Accept: application/json'],
-    ];
-    if ($form !== null) {
-        $options[CURLOPT_POST] = true;
-        $options[CURLOPT_POSTFIELDS] = http_build_query($form);
-        $options[CURLOPT_HTTPHEADER][] = 'Content-Type: application/x-www-form-urlencoded';
-    }
-    if (!curl_setopt_array($handle, $options)) {
+        $options = [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_TIMEOUT => 15,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+            CURLOPT_HTTPHEADER => ['Accept: application/json'],
+        ];
+        if ($form !== null) {
+            $options[CURLOPT_POST] = true;
+            $options[CURLOPT_POSTFIELDS] = http_build_query($form);
+            $options[CURLOPT_HTTPHEADER][] = 'Content-Type: application/x-www-form-urlencoded';
+        }
+        if (!curl_setopt_array($handle, $options)) {
+            curl_close($handle);
+            throw new RuntimeException('Could not configure the Google OAuth request.');
+        }
+
+        $response = curl_exec($handle);
+        $status = (int) curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
+        $curlErrorNumber = curl_errno($handle);
+        $failed = $response === false;
         curl_close($handle);
-        throw new RuntimeException('Could not configure the Google OAuth request.');
+        if ($failed) {
+            throw new RuntimeException('Google OAuth transport request failed (cURL ' . $curlErrorNumber . ').');
+        }
+    } else {
+        $headers = ['Accept: application/json'];
+        $httpOptions = [
+            'method' => $form === null ? 'GET' : 'POST',
+            'timeout' => 15,
+            'ignore_errors' => true,
+            'follow_location' => 0,
+        ];
+        if ($form !== null) {
+            $headers[] = 'Content-Type: application/x-www-form-urlencoded';
+            $httpOptions['content'] = http_build_query($form);
+        }
+        $httpOptions['header'] = implode("\r\n", $headers);
+        $context = stream_context_create([
+            'http' => $httpOptions,
+            'ssl' => [
+                'verify_peer' => true,
+                'verify_peer_name' => true,
+                'allow_self_signed' => false,
+            ],
+        ]);
+        set_error_handler(static function (
+            int $severity,
+            string $message,
+            string $file,
+            int $line
+        ): bool {
+            return ($severity & E_WARNING) !== 0;
+        }, E_WARNING);
+        try {
+            $response = file_get_contents($url, false, $context);
+            $responseHeaders = isset($http_response_header) && is_array($http_response_header)
+                ? $http_response_header
+                : [];
+        } finally {
+            restore_error_handler();
+        }
+        if ($response === false) {
+            throw new RuntimeException('Google OAuth stream request failed.');
+        }
+        foreach ($responseHeaders as $responseHeader) {
+            if (preg_match('#^HTTP/\S+\s+([0-9]{3})#', $responseHeader, $match)) {
+                $status = (int) $match[1];
+            }
+        }
     }
 
-    $response = curl_exec($handle);
-    $status = (int) curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
-    $failed = $response === false;
-    curl_close($handle);
-    if ($failed || $status < 200 || $status >= 300) {
-        throw new RuntimeException('The Google OAuth request failed.');
+    if ($status < 200 || $status >= 300) {
+        $errorBody = json_decode($response, true);
+        $providerError = is_array($errorBody) && is_string($errorBody['error'] ?? null)
+            ? $errorBody['error']
+            : '';
+        $errorCode = preg_match('/^[a-z0-9_-]{1,64}$/iD', $providerError)
+            ? $providerError
+            : 'unknown';
+        throw new GoogleOAuthRequestException($status, $errorCode);
     }
 
     $decoded = json_decode($response, true, 512, JSON_THROW_ON_ERROR);
@@ -190,19 +270,20 @@ function google_oauth_callback(): void
     if (!is_string($savedState) || $savedState === '' || $expires <= time()
         || $state === '' || !hash_equals($savedState, $state)
         || !is_string($cookieState) || !hash_equals($savedState, $cookieState)) {
-        redirect_auth_failure();
+        redirect_auth_failure('state');
     }
     if (!empty($_GET['error']) || !isset($_GET['code']) || !is_string($_GET['code'])
         || strlen($_GET['code']) > 4096) {
-        redirect_auth_failure();
+        redirect_auth_failure('provider');
     }
 
     $clientID = getenv('GOOGLE_CLIENT_ID') ?: '';
     $clientSecret = getenv('GOOGLE_CLIENT_SECRET') ?: '';
     if ($clientID === '' || $clientSecret === '') {
-        redirect_auth_failure();
+        redirect_auth_failure('config');
     }
 
+    $failureStage = 'token';
     try {
         $tokens = google_json_request('https://oauth2.googleapis.com/token', [
             'code' => $_GET['code'],
@@ -212,9 +293,10 @@ function google_oauth_callback(): void
             'grant_type' => 'authorization_code',
         ]);
         if (empty($tokens['id_token']) || !is_string($tokens['id_token'])) {
-            redirect_auth_failure();
+            redirect_auth_failure('token');
         }
 
+        $failureStage = 'identity';
         $claims = google_json_request(
             'https://oauth2.googleapis.com/tokeninfo?id_token=' . rawurlencode($tokens['id_token'])
         );
@@ -227,9 +309,10 @@ function google_oauth_callback(): void
             || empty($claims['sub'])
             || empty($claims['email'])
             || !$emailVerified) {
-            redirect_auth_failure();
+            redirect_auth_failure('identity');
         }
 
+        $failureStage = 'account';
         $user = app_store_write(function (&$store) use ($claims) {
             return app_find_or_create_google_user($store, [
                 'email' => $claims['email'],
@@ -244,8 +327,11 @@ function google_oauth_callback(): void
         header('Location: ' . app_frontend_path() . '#/discover', true, 302);
         exit;
     } catch (Throwable $error) {
-        error_log('Google OAuth callback failed: ' . $error->getMessage());
-        redirect_auth_failure();
+        error_log('Google OAuth callback failed at ' . $failureStage . ': ' . $error->getMessage());
+        $detail = $error instanceof GoogleOAuthRequestException
+            ? $error->googleError
+            : ($failureStage === 'token' ? 'transport_or_server' : null);
+        redirect_auth_failure($failureStage, $detail);
     }
 }
 
@@ -370,6 +456,20 @@ try {
             return app_get_user_reviews($store, $userID);
         }));
     }
+
+    if ($method === 'GET' && $path === '/api/users/search') {
+        $viewerID = require_person_id();
+        $query = trim((string) ($_GET['q'] ?? ''));
+
+        if (strlen($query) > 50) {
+            app_error(400, 'Search must be 50 characters or fewer');
+        }
+
+        json_response(app_store_read(function ($store) use ($query, $viewerID) {
+            return app_search_users($store, $query, $viewerID);
+        }));
+    }
+    
     if (preg_match('#^/api/users/([^/]+)/lists$#', $path, $match) && $method === 'GET') {
         $userSegment = $match[1];
         $userID = $userSegment === 'me' ? require_person_id() : (ctype_digit($userSegment) ? (int) $userSegment : 0);

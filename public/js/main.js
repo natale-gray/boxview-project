@@ -1,5 +1,5 @@
 import { $, esc } from './ui.js';
-import { login } from './pages/login.js';
+import { login } from './pages/login.js?v=oauth-token-detail-20261206';
 import { discover } from './pages/discover.js';
 import { topRated } from './pages/top-rated.js';
 import { genrePage } from './pages/genre.js';
@@ -10,6 +10,7 @@ import { listsPage, listDetail } from './pages/lists.js';
 import { profile } from './pages/profile.js';
 import { settings } from './pages/settings.js';
 import { connections } from './pages/connections.js';
+import { tonight } from './pages/tonight.js';
 
 const routes = [
   [/^#\/home$/, login],
@@ -26,6 +27,7 @@ const routes = [
   [/^#\/user\/(\d+)$/, profile],
   [/^#\/settings$/, settings],
   [/^#\/connections(?:\/(\d+))?(?:\/(followers|following))?$/, connections],
+  [/^#\/tonight$/, tonight],
 ];
 
 async function render() {

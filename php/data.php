@@ -112,6 +112,19 @@ function app_search_movies(array $store, array $filters): array
         return true;
     }));
 
+    $reviewCounts = [];
+    foreach ($store['reviews'] as $review) {
+        $movieID = (int) $review['movieID'];
+        $reviewCounts[$movieID] = ($reviewCounts[$movieID] ?? 0) + 1;
+    }
+
+    foreach ($movies as &$movie) {
+        $movieID = (int) $movie['movieID'];
+        $movie['averageRating'] = app_recalculate_movie($store, $movieID);
+        $movie['reviewCount'] = $reviewCounts[$movieID] ?? 0;
+    }
+    unset($movie);
+
     usort($movies, function ($a, $b) {
         $ratingA = $a['averageRating'] ?? null;
         $ratingB = $b['averageRating'] ?? null;
@@ -132,7 +145,11 @@ function app_search_movies(array $store, array $filters): array
 
 function app_get_movie(array $store, int $movieID): ?array
 {
-    return app_find_movie($store, $movieID);
+    $movie = app_find_movie($store, $movieID);
+    if ($movie !== null) {
+        $movie['averageRating'] = app_recalculate_movie($store, $movieID);
+    }
+    return $movie;
 }
 
 function app_get_auth_user(array $store, int $personID): ?array
@@ -377,25 +394,32 @@ function app_update_user(array &$store, int $personID, array $fields): void
     $store['users'][$userIndex] = array_merge($store['users'][$userIndex], $next);
 }
 
-function app_recalculate_movie(array &$store, int $movieID): void
+function app_recalculate_movie(array $store, int $movieID): ?float
 {
+    $movie = app_find_movie($store, $movieID);
+    if ($movie === null) {
+        return null;
+    }
+
     $ratingTotal = 0.0;
     $ratingCount = 0;
+
+    $originalRating = $movie['averageRating'] ?? null;
+    if ($originalRating !== null) {
+        $ratingTotal += (float) $originalRating;
+        $ratingCount++;
+    }
+
     foreach ($store['reviews'] as $review) {
         if ((int) $review['movieID'] === $movieID) {
             $ratingTotal += (float) $review['rating'];
             $ratingCount++;
         }
     }
-    foreach ($store['movies'] as &$movie) {
-        if ((int) $movie['movieID'] === $movieID) {
-            $movie['averageRating'] = $ratingCount > 0
-                ? round($ratingTotal / $ratingCount, 2)
-                : null;
-            break;
-        }
-    }
-    unset($movie);
+
+    return $ratingCount > 0
+        ? round($ratingTotal / $ratingCount, 2)
+        : null;
 }
 
 function app_delete_user(array &$store, int $personID): void
@@ -802,4 +826,31 @@ function app_delete_review(array &$store, int $reviewID, int $personID): bool
         }
     }
     return false;
+}
+
+function app_search_users(array $store, string $query, int $viewerID): array
+{
+    $query = trim($query);
+    if ($query === '') {
+        return [];
+    }
+
+    $result = [];
+    foreach ($store['users'] as $user) {
+        if ((int) $user['personID'] === $viewerID) {
+            continue;
+        }
+
+        $name = trim(($user['firstName'] ?? '') . ' ' . ($user['lastName'] ?? ''));
+        if (stripos((string) $user['username'], $query) === false
+            && stripos($name, $query) === false) {
+            continue;
+        }
+
+        $result[] = app_user_card($user, $viewerID, $store);
+        
+    }
+
+    usort($result, fn($a, $b) => strcasecmp($a['username'], $b['username']));
+    return array_slice($result, 0, 20);
 }

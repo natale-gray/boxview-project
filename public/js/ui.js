@@ -10,12 +10,22 @@ export const debounce = (fn, ms = 250) => {
 export const esc = s => String(s ?? '').replace(/[&<>"']/g,
   c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-export const art = m => m.posterURL
-  ? `<img src="${esc(m.posterURL)}" alt="${esc(m.title)}">`
-  : `<div class="ph">${esc(m.title)}</div>`;
+export const art = movie => movie.posterURL
+  ? `<img class="movie-cover" src="${esc(movie.posterURL)}" alt="${esc(movie.title)}">`
+  : `<div class="ph">${esc(movie.title)}</div>`;
 
-export const poster = m =>
-  `<a class="poster" href="#/movie/${m.movieID}" title="${esc(m.title)} (${m.yearReleased ?? '?'})">${art(m)}</a>`;
+export const poster = movie =>
+  `<a class="poster" href="#/movie/${movie.movieID}" title="${esc(movie.title)} (${movie.yearReleased ?? '?'})">${art(movie)}</a>`;
+
+document.addEventListener('error', event => {
+  const image = event.target;
+  if (!(image instanceof HTMLImageElement) || !image.classList.contains('movie-cover')) return;
+
+  const fallback = document.createElement('div');
+  fallback.className = 'ph';
+  fallback.textContent = image.alt || 'Movie poster unavailable';
+  image.replaceWith(fallback);
+}, true);
 
 export const stars = r => `<span class="stars">${[1, 2, 3, 4, 5].map(i =>
   `<span class="star ${r >= i ? 'full' : r >= i - 0.5 ? 'half' : ''}">★</span>`).join('')}</span>`;
